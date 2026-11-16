@@ -706,15 +706,15 @@ def add_challenge_count(challenge_date: str, user_id: int, delta: int, now: str)
             goal = (p["daily_goal"] if p else None) or config.PUSHUPS_PER_DAY
         conn.execute(
             """INSERT INTO challenge_counts (challenge_date, user_id, count, reached_at, goal)
-               VALUES (?1, ?2, MAX(0, ?3), CASE WHEN ?3 >= ?4 THEN ?5 END, ?4)
+               VALUES (:day, :uid, MAX(0, :delta), CASE WHEN :delta >= :goal THEN :now END, :goal)
                ON CONFLICT(challenge_date, user_id) DO UPDATE SET
                    reached_at = CASE
-                       WHEN MAX(0, count + ?3) < ?4 THEN NULL
-                       WHEN reached_at IS NULL THEN ?5
+                       WHEN MAX(0, count + :delta) < :goal THEN NULL
+                       WHEN reached_at IS NULL THEN :now
                        ELSE reached_at END,
-                   goal = ?4,
-                   count = MAX(0, count + ?3)""",
-            (challenge_date, user_id, delta, goal, now),
+                   goal = :goal,
+                   count = MAX(0, count + :delta)""",
+            {"day": challenge_date, "uid": user_id, "delta": delta, "goal": goal, "now": now},
         )
         return conn.execute(
             "SELECT count FROM challenge_counts WHERE challenge_date = ? AND user_id = ?",
@@ -735,14 +735,14 @@ def set_daily_goal(user_id: int, goal: int | None, now: str):
         for d in open_days:
             conn.execute(
                 """INSERT INTO challenge_counts (challenge_date, user_id, count, goal)
-                   VALUES (?1, ?2, 0, ?3)
+                   VALUES (:day, :uid, 0, :goal)
                    ON CONFLICT(challenge_date, user_id) DO UPDATE SET
-                       goal = ?3,
+                       goal = :goal,
                        reached_at = CASE
-                           WHEN count < ?3 THEN NULL
-                           WHEN reached_at IS NULL THEN ?4
+                           WHEN count < :goal THEN NULL
+                           WHEN reached_at IS NULL THEN :now
                            ELSE reached_at END""",
-                (d["poll_date"], user_id, effective, now),
+                {"day": d["poll_date"], "uid": user_id, "goal": effective, "now": now},
             )
 
 
@@ -752,12 +752,12 @@ def freeze_challenge_goals(challenge_date: str):
     with _conn() as conn:
         conn.execute(
             """INSERT OR IGNORE INTO challenge_counts (challenge_date, user_id, count, goal)
-               SELECT ?1, user_id, 0, COALESCE(daily_goal, ?2) FROM participants WHERE active = 1""",
-            (challenge_date, config.PUSHUPS_PER_DAY),
+               SELECT :day, user_id, 0, COALESCE(daily_goal, :default) FROM participants WHERE active = 1""",
+            {"day": challenge_date, "default": config.PUSHUPS_PER_DAY},
         )
         conn.execute(
-            "UPDATE challenge_counts SET goal = ?2 WHERE challenge_date = ?1 AND goal IS NULL",
-            (challenge_date, config.PUSHUPS_PER_DAY),
+            "UPDATE challenge_counts SET goal = :default WHERE challenge_date = :day AND goal IS NULL",
+            {"day": challenge_date, "default": config.PUSHUPS_PER_DAY},
         )
 
 

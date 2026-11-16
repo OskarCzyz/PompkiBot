@@ -131,6 +131,32 @@ class CounterDayTest(Base):
         await bot.close_poll_for_date(fake, date.fromisoformat(DAY))
         return fake
 
+    def test_cancelling_a_miss_tops_the_counter_up_to_goal(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        db.add_challenge_count(DAY, 1, 0, T.format("09:00"))
+        asyncio.run(self._close())
+        self.assertTrue(db.has_miss(1, DAY))
+        self.assertTrue(bot.cancel_miss(1, DAY))
+        self.assertFalse(db.has_miss(1, DAY))
+        row = db.get_challenge_counts(DAY)[1]
+        self.assertEqual((row["count"], row["goal"] or 50), (50, 50))
+        self.assertIsNotNone(row["reached_at"])
+        rows = {p["user_id"]: c for p, c, _, _ in bot.counter_rows(DAY)}
+        self.assertEqual(rows[1], 50)
+
+    def test_cancelling_tops_up_a_partial_count(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        db.add_challenge_count(DAY, 3, 20, T.format("09:00"))
+        asyncio.run(self._close())
+        self.assertTrue(bot.cancel_miss(3, DAY))
+        rows = {p["user_id"]: c for p, c, _, _ in bot.counter_rows(DAY)}
+        self.assertEqual(rows[3], 50)
+
+    def test_cancel_without_miss_changes_nothing(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        self.assertFalse(bot.cancel_miss(1, DAY))
+        self.assertIsNone(db.get_challenge_counts(DAY).get(1))
+
     def test_goal_change_mid_day_recomputes_reached_at(self):
         db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
         db.add_challenge_count(DAY, 1, 40, T.format("09:00"))

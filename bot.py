@@ -1101,6 +1101,23 @@ async def cmd_remove_payment(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await cmd_manual_money(update, context, "zw")
 
 
+def cancel_miss(user_id: int, day: str) -> bool:
+    """Admin: erase the miss on day. On a counter day the person's count is
+    topped up to their goal, so the counter message agrees with the cancelled
+    miss (stats already count the day as done either way). Returns False if
+    there was no miss to cancel."""
+    if not db.mark_done(user_id, day):
+        return False
+    poll_row = db.get_poll_by_date(day)
+    if poll_row and is_counter_poll(poll_row):
+        row = db.get_challenge_counts(day).get(user_id)
+        goal = db.row_goal(row) if row else db.participant_goal(db.get_participant(user_id))
+        current = row["count"] if row else 0
+        if current < goal:
+            db.add_challenge_count(day, user_id, goal - current, datetime.now(config.TIMEZONE).isoformat())
+    return True
+
+
 async def cmd_markdone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_user.id):
         return
@@ -1128,7 +1145,7 @@ async def cmd_markdone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not d:
         await update.message.reply_text("Nieprawidłowa data, użyj formatu RRRR-MM-DD.")
         return
-    ok = db.mark_done(target["user_id"], d.isoformat())
+    ok = cancel_miss(target["user_id"], d.isoformat())
     if ok:
         await update.message.reply_text(f"Anulowano nieobecność: {target['first_name']} — {d.isoformat()} ✅")
     else:
@@ -1268,7 +1285,7 @@ async def on_admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=build_date_keyboard("md", user_id, recent),
             )
             return
-        ok = db.mark_done(user_id, rest[0])
+        ok = cancel_miss(user_id, rest[0])
         text = f"Anulowano nieobecność: {name} — {rest[0]} ✅" if ok else "Nie znaleziono nieobecności na tę datę."
         await query.edit_message_text(text)
         return
