@@ -16,7 +16,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, Conflict, NetworkError, RetryAfter, TimedOut
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -724,6 +724,8 @@ async def on_new_chat_members(update: Update, context: ContextTypes.DEFAULT_TYPE
     no public username and has never posted (so neither /addparticipant
     @username nor the reply-to-message method has anything to work with).
     Removing and re-adding an existing member triggers this same event."""
+    if not update.message:
+        return
     for member in update.message.new_chat_members:
         register_member(member)
 
@@ -755,6 +757,8 @@ async def deregister_member(bot, user):
 
 
 async def on_left_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
     await deregister_member(context.bot, update.message.left_chat_member)
 
 
@@ -1704,8 +1708,39 @@ async def job_enforce_deadlines(context: ContextTypes.DEFAULT_TYPE):
 
 # ---------- error handling ----------
 
+CONFLICT_ALERT_EVERY = timedelta(hours=1)
+_last_conflict_alert: datetime | None = None
+
+
+def is_noise_error(error: BaseException | None) -> bool:
+    """Errors that fix themselves and aren't worth a DM: Telegram/network
+    hiccups (the library retries polling), and button taps answered after
+    their query expired (a burst of those follows any outage)."""
+    # BadRequest and Conflict subclass NetworkError / TelegramError, so they
+    # must be sorted out before the generic network check.
+    if isinstance(error, BadRequest):
+        text = str(error).lower()
+        return "query is too old" in text or "query id is invalid" in text
+    if isinstance(error, Conflict):
+        return False
+    return isinstance(error, (TimedOut, NetworkError, RetryAfter))
+
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
-    log.error("Unhandled exception", exc_info=context.error)
+    global _last_conflict_alert
+    error = context.error
+    if is_noise_error(error):
+        log.warning("Transient Telegram error (not alerting admins): %s", error)
+        return
+    if isinstance(error, Conflict):
+        # Usually a deploy restart overlapping the old process; only worth a
+        # DM if it keeps happening (two instances really are running).
+        now = datetime.now(config.TIMEZONE)
+        if _last_conflict_alert and now - _last_conflict_alert < CONFLICT_ALERT_EVERY:
+            log.warning("Polling conflict (alert throttled): %s", error)
+            return
+        _last_conflict_alert = now
+    log.error("Unhandled exception", exc_info=error)
     alert = messages.admin_error_alert(str(context.error))
     for admin_id in config.ADMIN_IDS:
         try:
@@ -1768,7 +1803,17 @@ async def setup_commands(app: Application):
 
 
 def build_application() -> Application:
-    app = Application.builder().token(config.BOT_TOKEN).post_init(setup_commands).build()
+    app = (
+        Application.builder()
+        .token(config.BOT_TOKEN)
+        .post_init(setup_commands)
+        .connect_timeout(20)
+        .read_timeout(30)
+        .write_timeout(30)
+        .pool_timeout(20)
+        .get_updates_read_timeout(40)
+        .build()
+    )
 
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("addparticipant", cmd_add_participant))
@@ -1793,8 +1838,8 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("wplata", cmd_add_payment))
     app.add_handler(CommandHandler("zwrot", cmd_remove_payment))
     app.add_handler(PollAnswerHandler(on_poll_answer))
-    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, on_new_chat_members))
-    app.add_handler(MessageHandler(filters.StatusUpdate.LEFT_CHAT_MEMBER, on_left_chat_member))
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS, on_new_chat_members))
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.StatusUpdate.LEFT_CHAT_MEMBER, on_left_chat_member))
     app.add_handler(ChatMemberHandler(on_chat_member_update, ChatMemberHandler.CHAT_MEMBER))
     app.add_handler(CallbackQueryHandler(on_payment_callback, pattern=r"^pm:"))
     app.add_handler(CallbackQueryHandler(on_counter_callback, pattern=r"^ch:"))

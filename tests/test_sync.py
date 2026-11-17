@@ -256,3 +256,19 @@ class CopyableTitleTest(SyncTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorHandlerTest(unittest.TestCase):
+    def test_noise_errors_are_classified(self):
+        from telegram.error import BadRequest, Conflict, TimedOut
+        self.assertTrue(bot.is_noise_error(TimedOut()))
+        self.assertTrue(bot.is_noise_error(BadRequest("Query is too old and response timeout expired or query id is invalid")))
+        self.assertFalse(bot.is_noise_error(BadRequest("Chat not found")))
+        self.assertFalse(bot.is_noise_error(Conflict("terminated by other getUpdates request")))
+        self.assertFalse(bot.is_noise_error(AttributeError("x")))
+
+    def test_join_leave_handlers_ignore_updates_without_message(self):
+        update = mock.MagicMock()
+        update.message = None
+        asyncio.run(bot.on_new_chat_members(update, mock.MagicMock()))
+        asyncio.run(bot.on_left_chat_member(update, mock.MagicMock()))
