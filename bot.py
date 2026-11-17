@@ -48,6 +48,12 @@ def is_admin(user_id: int) -> bool:
     return user_id in config.ADMIN_IDS
 
 
+def open_challenge_day() -> date:
+    """The challenge day currently open. A day runs from POLL_HOUR to
+    POLL_HOUR the next morning, so at 00:30 it is still yesterday's."""
+    return (datetime.now(config.TIMEZONE) - timedelta(hours=config.POLL_HOUR)).date()
+
+
 def parse_date_arg(text: str) -> date | None:
     try:
         return date.fromisoformat(text.strip())
@@ -1048,7 +1054,7 @@ def apply_vacation(participant, arg: str) -> str:
     """Starts leave from today for `arg` days or until the given date
     (inclusive), or ends it ('end'). Returns the text for the admin."""
     user_id, name = participant["user_id"], participant["first_name"]
-    today = datetime.now(config.TIMEZONE).date()
+    today = open_challenge_day()
     if arg.lower() in ("end", "koniec", "stop"):
         ended = db.end_vacation(user_id, today.isoformat(), (today - timedelta(days=1)).isoformat())
         return messages.vacation_ended(name) if ended else f"{name} nie ma urlopu."
@@ -1074,7 +1080,7 @@ async def cmd_vacation(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_participant_picker(update, "ur", "Kogo wysłać na urlop?")
         return
     if not args:
-        today = datetime.now(config.TIMEZONE).date().isoformat()
+        today = open_challenge_day().isoformat()
         end = db.get_vacation_end(target["user_id"], today)
         status = f" (obecny urlop do {end})" if end else ""
         await update.message.reply_text(
@@ -1265,7 +1271,7 @@ async def on_admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if action == "ur":
         if not rest:
-            today = datetime.now(config.TIMEZONE).date().isoformat()
+            today = open_challenge_day().isoformat()
             on_leave = bool(db.get_vacation_end(user_id, today))
             await query.edit_message_text(
                 f"Na ile dni urlop dla {name}?", reply_markup=vacation_keyboard(user_id, on_leave)

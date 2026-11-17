@@ -40,7 +40,7 @@ class VacationTest(unittest.TestCase):
         db.init_db()
         db.add_participant(1, "ania", "Ania")
         db.add_participant(2, "bartek", "Bartek")
-        self.today = datetime.now(config.TIMEZONE).date()
+        self.today = bot.open_challenge_day()
 
     def tearDown(self):
         os.unlink(self.tmp.name)
@@ -143,3 +143,19 @@ class VacationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenChallengeDayTest(unittest.TestCase):
+    def test_after_midnight_before_poll_hour_is_still_yesterday(self):
+        from unittest import mock
+
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 11, 17, 0, 30, tzinfo=tz)
+
+        with mock.patch.object(bot, "datetime", FakeDT):
+            self.assertEqual(bot.open_challenge_day(), date(2026, 11, 16))
+        FakeDT.now = classmethod(lambda cls, tz=None: datetime(2026, 11, 17, 5, 0, tzinfo=tz))
+        with mock.patch.object(bot, "datetime", FakeDT):
+            self.assertEqual(bot.open_challenge_day(), date(2026, 11, 17))

@@ -153,6 +153,19 @@ class JoinLeaveTest(SyncTest):
         self.assertEqual((p["active"], p["pay_code"]), (1, code))
         self.assertEqual(db.get_balance(7)[0], 10)
 
+    def test_paid_money_of_leaver_stays_in_summary(self):
+        fake = FakeBot()
+        bot.register_member(self.user(30, "Oliwer"))
+        db.record_miss(30, "2026-10-01")
+        db.mark_paid(30, "2026-10-01")
+        asyncio.run(bot.deregister_member(fake, self.user(30, "Oliwer")))
+        rows = {r[0]["user_id"]: r for r in db.get_full_summary()}
+        self.assertEqual((rows[30][1], rows[30][2]), (0, 10))
+        # a leaver who paid nothing does not clutter the summary
+        bot.register_member(self.user(31))
+        asyncio.run(bot.deregister_member(fake, self.user(31)))
+        self.assertNotIn(31, {r[0]["user_id"] for r in db.get_full_summary()})
+
     def test_leaving_without_debt_is_quiet_and_idempotent(self):
         fake = FakeBot()
         bot.register_member(self.user(8))

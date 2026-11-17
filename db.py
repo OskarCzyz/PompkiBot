@@ -496,15 +496,20 @@ def get_perfect_streak_user_ids() -> set[int]:
 
 
 def get_full_summary():
-    """Per active participant: (user, owed, paid, unpaid_dates). Removed
-    participants don't appear here — their unpaid debt is forgiven (see
-    forgive_unpaid_misses) and whatever they already paid isn't tied to
-    anyone still on the board."""
-    participants = get_active_participants()
-    return [
-        (p, *get_balance(p["user_id"]))
-        for p in participants
-    ]
+    """Per participant: (user, owed, paid, unpaid_dates). Removed participants
+    appear only if they paid something, with nothing owed (their debt is
+    forgiven or parked, see forgive_unpaid_misses) - what they paid is real
+    money in the pot and must not vanish when they leave the group."""
+    rows = []
+    with _conn() as conn:
+        participants = conn.execute("SELECT * FROM participants ORDER BY first_name").fetchall()
+    for p in participants:
+        owed, paid, unpaid = get_balance(p["user_id"])
+        if p["active"]:
+            rows.append((p, owed, paid, unpaid))
+        elif paid > 0:
+            rows.append((p, 0, paid, []))
+    return rows
 
 
 # ---------- end-of-challenge stats ----------
