@@ -152,6 +152,23 @@ class CounterDayTest(Base):
         rows = {p["user_id"]: c for p, c, _, _ in bot.counter_rows(DAY)}
         self.assertEqual(rows[3], 50)
 
+    def test_cancel_with_count_sets_exact_count(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        db.add_challenge_count(DAY, 3, 20, T.format("09:00"))
+        asyncio.run(self._close())
+        self.assertTrue(bot.cancel_miss(3, DAY, 35))
+        self.assertFalse(db.has_miss(3, DAY))
+        self.assertEqual(db.get_challenge_counts(DAY)[3]["count"], 35)
+        self.assertTrue(bot.cancel_miss(3, DAY, 80))
+        self.assertEqual(db.get_challenge_counts(DAY)[3]["count"], 80)
+
+    def test_count_without_miss_still_sets_count(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        self.assertTrue(bot.cancel_miss(1, DAY, 60))
+        row = db.get_challenge_counts(DAY)[1]
+        self.assertEqual(row["count"], 60)
+        self.assertIsNotNone(row["reached_at"])
+
     def test_cancel_without_miss_changes_nothing(self):
         db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
         self.assertFalse(bot.cancel_miss(1, DAY))
