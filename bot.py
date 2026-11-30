@@ -1480,6 +1480,34 @@ async def cmd_say_in_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("Wysłano na grupę. ✅")
 
 
+async def on_admin_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin-only, private chat only: reposts a video sent here to the group
+    as the bot. Telegram gives us a file_id, so the file is not downloaded and
+    re-uploaded - the group gets the very same file, whatever its size, and
+    the caption comes along with its formatting."""
+    message = update.message
+    if not is_admin(update.effective_user.id):
+        await message.reply_text("Tylko admini mogą wysyłać wideo na grupę.")
+        return
+    if message.video_note:
+        send, payload = context.bot.send_video_note, {"video_note": message.video_note.file_id}
+    elif message.animation:
+        send, payload = context.bot.send_animation, {"animation": message.animation.file_id}
+    else:
+        send, payload = context.bot.send_video, {"video": message.video.file_id}
+    if message.caption and not message.video_note:
+        payload["caption"] = message.caption
+        if message.caption_entities:
+            payload["caption_entities"] = message.caption_entities
+    try:
+        await send(chat_id=config.GROUP_CHAT_ID, **payload)
+    except Exception as e:
+        log.exception("Could not repost an admin's video to the group")
+        await message.reply_text(f"Nie udało się wysłać na grupę: {e}")
+        return
+    await message.reply_text("Wideo wysłane na grupę. ✅")
+
+
 # ---------- automatic payments ----------
 
 def unmatched_keyboard(payment_id: int) -> InlineKeyboardMarkup:
@@ -1868,6 +1896,12 @@ def build_application() -> Application:
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS, on_new_chat_members))
     app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & filters.StatusUpdate.LEFT_CHAT_MEMBER, on_left_chat_member))
     app.add_handler(ChatMemberHandler(on_chat_member_update, ChatMemberHandler.CHAT_MEMBER))
+    app.add_handler(
+        MessageHandler(
+            filters.ChatType.PRIVATE & (filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION),
+            on_admin_video,
+        )
+    )
     app.add_handler(CallbackQueryHandler(on_payment_callback, pattern=r"^pm:"))
     app.add_handler(CallbackQueryHandler(on_counter_callback, pattern=r"^ch:"))
     app.add_handler(CallbackQueryHandler(on_admin_callback))

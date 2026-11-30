@@ -312,6 +312,11 @@ also be targeted the same ways — plus a fourth, easiest one:
   after the leave ends. Past days aren't touched (use `/markdone`).
 - `/napisz <treść>` (private chat only) — post `<treść>` to the group as
   the bot. Plain text, sent exactly as typed (multi-line works).
+- **Video from an admin** (private chat only): send a video, video message or
+  animation to the bot with an optional caption and it is reposted to the
+  group as the bot. Telegram passes a `file_id`, so the file is not downloaded
+  and uploaded again and its size does not hit the bot's 50 MB upload limit.
+  Non-admins' media is ignored.
 
 ## Participant commands
 
