@@ -380,7 +380,7 @@ def challenge_cancelled(d) -> str:
 
 def counter_board(rows, race: bool) -> str:
     """rows: [(participant, count, goal, tag)] with tag None, 'regen' or 'leave'.
-    Everyone is listed as count/goal; on a prize challenge day, the people
+    Active counters are listed as count/goal; on a prize challenge day, the people
     who logged something get medals."""
     medals = {0: "🥇", 1: "🥈", 2: "🥉"}
     lines = []
@@ -389,12 +389,15 @@ def counter_board(rows, race: bool) -> str:
         if tag == "leave":
             lines.append(f"🏖️ {mention_html(p)}: urlop")
             continue
+        if tag == "regen":
+            lines.append(f"🛌 {mention_html(p)}: #regeneracja")
+            continue
         if race and count > 0:
             bullet = medals.get(ranked, f"{ranked + 1}.")
             ranked += 1
         else:
             bullet = "▫️"
-        mark = " ✅" if count >= goal else (" 🛌" if tag == "regen" else "")
+        mark = " ✅" if count >= goal else ""
         lines.append(f"{bullet} {mention_html(p)}: <b>{count}</b>/{goal}{mark}")
     return "\n".join(lines)
 

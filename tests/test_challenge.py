@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 os.environ.setdefault("BOT_TOKEN", "x")
 os.environ.setdefault("GROUP_CHAT_ID", "-1")
@@ -13,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bot
 import config
 import db
+import messages
 import stats
 
 DAY = "2026-10-29"
@@ -183,6 +186,27 @@ class CounterDayTest(Base):
         self.assertEqual(rows, {1: None, 2: None, 3: "regen"})
         fake = asyncio.run(self._close())
         self.assertIn("#regeneracja", fake.sent[0])
+
+    def test_regen_display_and_adding_pushups_clears_vote(self):
+        db.create_poll(DAY, bot.COUNTER_POLL_PREFIX + DAY, 1)
+        query = SimpleNamespace(
+            data=f"ch:{DAY}:regen",
+            from_user=SimpleNamespace(id=1, username="ania", first_name="Ania", is_bot=False),
+            answer=AsyncMock(),
+        )
+        context = SimpleNamespace(job_queue=SimpleNamespace(get_jobs_by_name=Mock(return_value=[1])))
+        update = SimpleNamespace(callback_query=query)
+        asyncio.run(bot.on_counter_callback(update, context))
+        board = messages.counter_board(bot.counter_rows(DAY), race=False)
+        self.assertIn("@ania: #regeneracja", board)
+        self.assertNotIn("@ania: <b>0</b>/50", board)
+
+        query.data = f"ch:{DAY}:5"
+        asyncio.run(bot.on_counter_callback(update, context))
+        board = messages.counter_board(bot.counter_rows(DAY), race=False)
+        self.assertIn("@ania: <b>5</b>/50", board)
+        self.assertNotIn("@ania: #regeneracja", board)
+        self.assertNotIn(1, db.get_votes_for_poll(db.get_poll_by_date(DAY)["id"]))
 
     def test_stats_use_personal_goal_for_done_days(self):
         db.set_daily_goal(2, 30, T.format("07:00"))

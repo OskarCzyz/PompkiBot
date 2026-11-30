@@ -591,7 +591,10 @@ async def on_counter_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             db.record_vote(poll_row["id"], user.id, config.OPTION_NOT_YET, now)
             await query.answer("Zapisano #regeneracja 🛌")
     else:
-        count = db.add_challenge_count(day, user.id, int(action), now)
+        delta = int(action)
+        count = db.add_challenge_count(day, user.id, delta, now)
+        if delta > 0 and db.get_votes_for_poll(poll_row["id"]).get(user.id) == config.OPTION_NOT_YET:
+            db.clear_vote(poll_row["id"], user.id)
         await query.answer(f"Masz {count} 💪")
     schedule_counter_edit(context, day)
 
