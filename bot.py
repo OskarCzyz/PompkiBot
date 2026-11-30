@@ -463,6 +463,7 @@ async def on_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
 COUNTER_POLL_PREFIX = "challenge:"
 CHALLENGE_EDIT_DELAY = 2  # seconds; taps within it share one message edit
 MAX_DAILY_GOAL = 1000
+MAX_PUSHUPS_COUNT = 5000
 PREVIEW_DAY = "preview"
 
 
@@ -1114,20 +1115,28 @@ async def cmd_remove_payment(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await cmd_manual_money(update, context, "zw")
 
 
-def cancel_miss(user_id: int, day: str) -> bool:
+def cancel_miss(user_id: int, day: str, count: int | None = None) -> bool:
     """Admin: erase the miss on day. On a counter day the person's count is
     topped up to their goal, so the counter message agrees with the cancelled
-    miss (stats already count the day as done either way). Returns False if
-    there was no miss to cancel."""
-    if not db.mark_done(user_id, day):
+    miss (stats already count the day as done either way). With count, the
+    counter is set to exactly that number instead (also when there was no miss
+    to cancel, so an admin can fix what someone actually did). Returns False
+    if there was nothing to do."""
+    removed = db.mark_done(user_id, day)
+    if not removed and count is None:
         return False
     poll_row = db.get_poll_by_date(day)
     if poll_row and is_counter_poll(poll_row):
         row = db.get_challenge_counts(day).get(user_id)
         goal = db.row_goal(row) if row else db.participant_goal(db.get_participant(user_id))
         current = row["count"] if row else 0
-        if current < goal:
-            db.add_challenge_count(day, user_id, goal - current, datetime.now(config.TIMEZONE).isoformat())
+        target = goal if count is None else count
+        if count is not None or current < goal:
+            delta = target - current
+            if delta or not row:
+                db.add_challenge_count(day, user_id, delta, datetime.now(config.TIMEZONE).isoformat())
+    elif not removed:
+        return False
     return True
 
 
@@ -1158,8 +1167,22 @@ async def cmd_markdone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not d:
         await update.message.reply_text("Nieprawidłowa data, użyj formatu RRRR-MM-DD.")
         return
-    ok = cancel_miss(target["user_id"], d.isoformat())
-    if ok:
+    count = None
+    if len(args) > 1:
+        if not args[1].isdigit() or int(args[1]) > MAX_PUSHUPS_COUNT:
+            await update.message.reply_text(
+                f"Nieprawidłowa liczba pompek (0-{MAX_PUSHUPS_COUNT}). Użyj: /markdone @osoba RRRR-MM-DD liczba"
+            )
+            return
+        count = int(args[1])
+    ok = cancel_miss(target["user_id"], d.isoformat(), count)
+    if ok and count is not None:
+        if any(r["poll_date"] == d.isoformat() for r in db.get_unclosed_counter_polls()):
+            schedule_counter_edit(context, d.isoformat())
+        await update.message.reply_text(
+            f"Ustawiono: {target['first_name']} — {d.isoformat()}: {count} pompek ✅"
+        )
+    elif ok:
         await update.message.reply_text(f"Anulowano nieobecność: {target['first_name']} — {d.isoformat()} ✅")
     else:
         await update.message.reply_text("Nie znaleziono nieobecności na tę datę.")
@@ -1769,7 +1792,7 @@ ADMIN_COMMANDS = PARTICIPANT_COMMANDS + [
     BotCommand("removeparticipant", "Usuń uczestnika"),
     BotCommand("markpaid", "Oznacz dzień jako zapłacony"),
     BotCommand("unmarkpaid", "Cofnij oznaczenie zapłacone (pomyłka)"),
-    BotCommand("markdone", "Anuluj zapisaną nieobecność"),
+    BotCommand("markdone", "Anuluj nieobecność lub ustaw liczbę pompek"),
     BotCommand("markmissed", "Wymuś nieobecność na dany dzień"),
     BotCommand("podglad", "Podgląd podsumowania końcowego dla grupy"),
     BotCommand("napisz", "Napisz na grupie jako bot"),
