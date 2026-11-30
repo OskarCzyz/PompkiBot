@@ -316,7 +316,10 @@ also be targeted the same ways — plus a fourth, easiest one:
 ## Participant commands
 
 - `/status`, sent as a **private message** to the bot (not in the group) —
-  shows total owed, total paid, and the list of unpaid dates.
+  shows what is still to send, the total already paid in, and the list of
+  unpaid dates. "Do zapłaty" is always net of any overpayment already on the
+  account, so a partial transfer lowers it right away instead of showing up
+  as a surplus next to a full debt.
 - `/podsumowanie` (private) — personal stats and chart, available any time.
 
 ## Commands in the group

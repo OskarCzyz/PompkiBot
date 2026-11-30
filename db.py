@@ -484,6 +484,28 @@ def get_balance(user_id: int):
         )
 
 
+def amount_due_grosze(owed_pln: int, credit: int) -> int:
+    """Money still to send for `owed_pln` worth of unpaid days when the
+    person already holds `credit` grosze: an overpayment that hasn't covered
+    a whole day yet lowers the debt instead of sitting next to it."""
+    return max(0, owed_pln * 100 - credit)
+
+
+def get_money(user_id: int) -> tuple[int, int]:
+    """One person's money in grosze: (due, collected). `due` is what is still
+    to send after their credit, `collected` is every zloty in - the days
+    marked paid plus the credit not yet spent on a day. The two always add up
+    to the value of their misses, so nothing double-counts or disappears."""
+    owed_pln, paid_pln, _unpaid = get_balance(user_id)
+    credit = get_credit(user_id)
+    return amount_due_grosze(owed_pln, credit), paid_pln * 100 + credit
+
+
+def get_amount_due(user_id: int) -> int:
+    """Grosze that person still has to send, credit already taken off."""
+    return get_money(user_id)[0]
+
+
 def get_perfect_streak_user_ids() -> set[int]:
     """Active participants who have zero misses recorded at all."""
     with _conn() as conn:
@@ -496,19 +518,28 @@ def get_perfect_streak_user_ids() -> set[int]:
 
 
 def get_full_summary():
-    """Per participant: (user, owed, paid, unpaid_dates). Removed participants
-    appear only if they paid something, with nothing owed (their debt is
-    forgiven or parked, see forgive_unpaid_misses) - what they paid is real
-    money in the pot and must not vanish when they leave the group."""
+    """Per participant: (user, due, collected, unpaid_dates), money in grosze.
+
+    `due` is what is still to send, `collected` is what is already in: the
+    days marked paid plus the credit that hasn't covered a whole day yet -
+    so due + collected is always the full value of their misses, and a
+    partial payment shows up as a smaller debt instead of a separate
+    overpayment. Removed participants appear only if they paid something,
+    with nothing due (their debt is forgiven or parked, see
+    forgive_unpaid_misses) - what they paid is real money in the pot and must
+    not vanish when they leave the group."""
     rows = []
     with _conn() as conn:
         participants = conn.execute("SELECT * FROM participants ORDER BY first_name").fetchall()
     for p in participants:
-        owed, paid, unpaid = get_balance(p["user_id"])
+        owed_pln, paid_pln, unpaid = get_balance(p["user_id"])
+        credit = get_credit(p["user_id"])
+        due = amount_due_grosze(owed_pln, credit)
+        collected = paid_pln * 100 + credit
         if p["active"]:
-            rows.append((p, owed, paid, unpaid))
-        elif paid > 0:
-            rows.append((p, 0, paid, []))
+            rows.append((p, due, collected, unpaid))
+        elif collected > 0:
+            rows.append((p, 0, collected, []))
     return rows
 
 

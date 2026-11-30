@@ -81,6 +81,43 @@ class SyncTest(unittest.TestCase):
         self.assertIn("nadpłata", fake.sent[0][1].lower())
         self.assertEqual(db.get_balance(1)[2], [])
 
+    def test_partial_payment_lowers_the_amount_still_due(self):
+        # the reported bug: a 1 PLN transfer was thanked with "Zostało do
+        # zapłaty: 20 PLN", as if the money had not arrived at all
+        _summary, fake = self.sync([Transfer("1", 100, "Jan", f"POMPKI {self.code}", "2026-10-11")])
+        thanks = [m for m in fake.sent if m[0] == 1]
+        self.assertEqual(len(thanks), 1)
+        self.assertIn("Zostało do zapłaty: 19 PLN", thanks[0][1])
+        self.assertNotIn("20 PLN", thanks[0][1])
+
+        _summary, fake = self.sync([Transfer("2", 1900, "Jan", f"POMPKI {self.code}", "2026-10-11")])
+        thanks = [m for m in fake.sent if m[0] == 1]
+        self.assertIn("Wszystko rozliczone", thanks[0][1])
+        self.assertEqual(db.get_money(1), (0, 2000))
+
+    def test_amount_due_is_the_same_in_every_message(self):
+        import messages
+
+        payments.process(Transfer("1", 100, "Jan", f"POMPKI {self.code}", "2026-10-11"))
+        due, collected = db.get_money(1)
+        self.assertEqual((due, collected), (1900, 100))  # 20 PLN owed, 1 PLN in
+        self.assertIn("Do zapłaty: 19 PLN", messages.status_reply(due, collected, ["2026-10-01", "2026-10-02"]))
+        rows = db.get_full_summary()
+        self.assertEqual((rows[0][1], rows[0][2]), (1900, 100))
+        self.assertIn("19 PLN do zapłaty", messages.leaderboard_text(rows))
+        self.assertIn("19 PLN", messages.owing_text(rows))
+        self.assertIn("do zapłaty 19 PLN", messages.final_summary(rows, set()))
+
+    def test_overpayment_ahead_shows_no_debt(self):
+        import messages
+
+        payments.process(Transfer("1", 3000, "Jan", f"POMPKI {self.code}", "2026-10-11"))
+        due, collected = db.get_money(1)
+        self.assertEqual((due, collected), (0, 3000))
+        text = messages.status_reply(due, collected, [], credit=db.get_credit(1))
+        self.assertIn("Do zapłaty: 0 PLN", text)
+        self.assertIn("Nadpłata (zaliczy się na kolejne dni): 10 PLN", text)
+
     def test_undeliverable_thanks_tells_admin(self):
         class NoDM(FakeBot):
             async def send_message(self, chat_id, text, **kw):
@@ -160,7 +197,7 @@ class JoinLeaveTest(SyncTest):
         db.mark_paid(30, "2026-10-01")
         asyncio.run(bot.deregister_member(fake, self.user(30, "Oliwer")))
         rows = {r[0]["user_id"]: r for r in db.get_full_summary()}
-        self.assertEqual((rows[30][1], rows[30][2]), (0, 10))
+        self.assertEqual((rows[30][1], rows[30][2]), (0, 1000))  # due, collected (grosze)
         # a leaver who paid nothing does not clutter the summary
         bot.register_member(self.user(31))
         asyncio.run(bot.deregister_member(fake, self.user(31)))
@@ -219,9 +256,9 @@ class CopyableTitleTest(SyncTest):
         config.PAY_TO = "BLIK +48 111 <222>"
         p = db.get_participant(1)
         want = f"<code>POMPKI {self.code}</code>"
-        self.assertIn(want, messages.status_reply(10, 0, ["2026-10-01"], pay_code=self.code))
+        self.assertIn(want, messages.status_reply(1000, 0, ["2026-10-01"], pay_code=self.code))
         self.assertIn(want, messages.kick_warning_dm(p, 10, 7, date(2026, 10, 20)))
-        self.assertIn("&lt;222&gt;", messages.status_reply(10, 0, [], pay_code=self.code))  # escaped
+        self.assertIn("&lt;222&gt;", messages.status_reply(1000, 0, [], pay_code=self.code))  # escaped
 
     def test_group_messages_have_no_clickable_commands(self):
         import re
@@ -244,7 +281,7 @@ class CopyableTitleTest(SyncTest):
         config.PAY_TO = "BLIK do Jana: +48 730 292 464"
         p = db.get_participant(1)
         number = "<code>+48 730 292 464</code>"
-        self.assertIn(number, messages.status_reply(10, 0, [], pay_code=self.code))
+        self.assertIn(number, messages.status_reply(1000, 0, [], pay_code=self.code))
         self.assertIn(number, messages.kick_warning_dm(p, 10, 7, date(2026, 10, 20)))
         for group_text in (
             messages.miss_report(date(2026, 10, 1), [p]),

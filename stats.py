@@ -530,8 +530,9 @@ def anomalies(stats: ChallengeStats) -> list[str]:
     return result
 
 
-def personal_text(stats: ChallengeStats, person: Person, owed: int, paid: int) -> str:
-    """A participant's own end-of-challenge summary for /podsumowanie."""
+def personal_text(stats: ChallengeStats, person: Person, due: int, collected: int) -> str:
+    """A participant's own end-of-challenge summary for /podsumowanie. Money
+    in grosze, `due` already net of their credit."""
     people = stats.people
     rank = 1 + sum(1 for p in people if p.completion > person.completion)
     tied = sum(1 for p in people if p.completion == person.completion) > 1
@@ -570,7 +571,8 @@ def personal_text(stats: ChallengeStats, person: Person, owed: int, paid: int) -
         if after_midnight:
             lines.append(f"🌚 Po północy: {after_midnight}×")
 
-    lines.append(f"\n💰 Wpłacono do puli: {paid} PLN" + (f", do zapłaty: {owed} PLN" if owed else " — rozliczony/a 🎉"))
+    owed_line = f", do zapłaty: {due / 100:g} PLN" if due else " — rozliczony/a 🎉"
+    lines.append(f"\n💰 Wpłacono do puli: {collected / 100:g} PLN{owed_line}")
     return "\n".join(lines)
 
 

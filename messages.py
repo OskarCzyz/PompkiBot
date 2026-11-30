@@ -103,15 +103,19 @@ def start_reply(first_name: str) -> str:
     )
 
 
-def status_reply(owed: int, paid: int, unpaid_dates: list[str],
+def status_reply(due: int, collected: int, unpaid_dates: list[str],
                  pay_code: str | None = None, credit: int = 0, last_sync: str | None = None) -> str:
+    """Money comes in grosze: `due` already has the credit taken off, so the
+    number is what is actually left to send, and `collected` includes every
+    zloty in. `credit` is only used to explain a remaining overpayment."""
+    note = f" (po zaliczeniu nadpłaty {pln(credit)})" if due and credit else ""
     lines = [
         f"💰 Twoje saldo:",
-        f"Do zapłaty: {owed} PLN",
-        f"Zapłacono: {paid} PLN",
+        f"Do zapłaty: {pln(due)}{note}",
+        f"Zapłacono: {pln(collected)}",
     ]
-    if credit:
-        lines.append(f"Nadpłata (zaliczy się na kolejne dni): {credit / 100:g} PLN")
+    if credit and not due:
+        lines.append(f"Nadpłata (zaliczy się na kolejne dni): {pln(credit)}")
     if unpaid_dates:
         lines.append("\nNiezapłacone dni:")
         lines.extend(f"• {d}" for d in unpaid_dates)
@@ -128,14 +132,14 @@ def status_reply(owed: int, paid: int, unpaid_dates: list[str],
 def final_summary(rows, streak_user_ids: set[int]) -> str:
     lines = ["Wyzwanie zakończone! Oto podsumowanie końcowe:\n"]
     total_pot = 0
-    for participant, owed, paid, unpaid_dates in rows:
-        total = owed + paid
+    for participant, due, collected, unpaid_dates in rows:
+        total = due + collected
         total_pot += total
         name = mention_html(participant)
-        status = "rozliczony/a" if owed == 0 else f"do zapłaty {owed} PLN"
-        lines.append(f"- {name}: łącznie {total} PLN ({status})")
+        status = "rozliczony/a" if due == 0 else f"do zapłaty {pln(due)}"
+        lines.append(f"- {name}: łącznie {pln(total)} ({status})")
 
-    lines.append(f"\nŁączna pula na fest: {total_pot} PLN")
+    lines.append(f"\nŁączna pula na fest: {pln(total_pot)}")
 
     if streak_user_ids:
         streak_names = [p[0] for p in rows if p[0]["user_id"] in streak_user_ids]
@@ -156,19 +160,21 @@ def roster_text(participants) -> str:
 
 
 def leaderboard_text(rows) -> str:
+    """rows come from db.get_full_summary: (user, due, collected, dates) in
+    grosze, credit already accounted for on both sides."""
     relevant = [r for r in rows if r[1] > 0 or r[2] > 0]
     if not relevant:
         return "Nikt jeszcze nic nie jest winien ani nie zapłacił."
     ranked = sorted(relevant, key=lambda r: r[1], reverse=True)
     lines = ["Aktualny ranking (kwoty do zapłaty):"]
-    for participant, owed, paid, _unpaid_dates in ranked:
+    for participant, due, collected, _unpaid_dates in ranked:
         name = mention_html(participant)
-        lines.append(f"- {name}: {owed} PLN do zapłaty (zapłacono {paid} PLN)")
-    total_owed = sum(r[1] for r in relevant)
-    total_paid = sum(r[2] for r in relevant)
-    lines.append(f"\nŁącznie do zapłaty w tej chwili: {total_owed} PLN")
-    lines.append(f"Łącznie już zebrane: {total_paid} PLN")
-    lines.append(f"Łącznie po rozliczeniu wszystkich: {total_owed + total_paid} PLN")
+        lines.append(f"- {name}: {pln(due)} do zapłaty (zapłacono {pln(collected)})")
+    total_due = sum(r[1] for r in relevant)
+    total_collected = sum(r[2] for r in relevant)
+    lines.append(f"\nŁącznie do zapłaty w tej chwili: {pln(total_due)}")
+    lines.append(f"Łącznie już zebrane: {pln(total_collected)}")
+    lines.append(f"Łącznie po rozliczeniu wszystkich: {pln(total_due + total_collected)}")
     return "\n".join(lines)
 
 
@@ -177,8 +183,8 @@ def owing_text(rows) -> str:
     if not owing:
         return "Nikt nie zalega z płatnością. 🎉"
     lines = ["<b>Zalegają z płatnością:</b>", ""]
-    for participant, owed, _paid, _unpaid_dates in owing:
-        lines.append(f"{mention_html(participant)} — <b>{owed} PLN</b>")
+    for participant, due, _collected, _unpaid_dates in owing:
+        lines.append(f"{mention_html(participant)} — <b>{pln(due)}</b>")
     return "\n".join(lines)
 
 
@@ -192,22 +198,23 @@ def pln(grosze: int) -> str:
     return f"{grosze / 100:g} PLN"
 
 
-def payment_received(participant, amount: int, paid_dates: list[str], credit: int, still_owed: int) -> str:
+def payment_received(participant, amount: int, paid_dates: list[str], credit: int, due: int) -> str:
     text = f"💰 {mention_html(participant)} wpłacił/a {pln(amount)}"
     if paid_dates:
         text += f" — rozliczone dni: {', '.join(paid_dates)}"
     if credit:
         text += f". Nadpłata {pln(credit)} zaliczy się na kolejne dni"
-    if still_owed:
-        text += f". Zostało do zapłaty: {still_owed} PLN"
+    if due:
+        text += f". Zostało do zapłaty: {pln(due)}"
     elif paid_dates:
         text += ". Wszystko rozliczone! 🎉"
     return text
 
 
-def payment_thanks(amount: int, paid_dates: list[str], credit: int, still_owed: int) -> str:
+def payment_thanks(amount: int, paid_dates: list[str], credit: int, due: int) -> str:
     """Private thank-you to the person who paid — payments are never
-    announced in the group."""
+    announced in the group. `due` is what is left to send after this
+    transfer and after their credit, so it always adds up."""
     if amount:
         text = f"🎉 Dziękujemy za sponsorowanie festu! Wpłata {pln(amount)} zaksięgowana."
     else:
@@ -216,8 +223,8 @@ def payment_thanks(amount: int, paid_dates: list[str], credit: int, still_owed: 
         text += f"\nRozliczone dni: {', '.join(paid_dates)}."
     if credit:
         text += f"\nNadpłata {pln(credit)} zaliczy się na kolejne dni."
-    if still_owed:
-        text += f"\nZostało do zapłaty: {still_owed} PLN."
+    if due:
+        text += f"\nZostało do zapłaty: {pln(due)}."
     elif paid_dates:
         text += "\nWszystko rozliczone! 💪"
     return text
@@ -323,30 +330,30 @@ def credits_list(rows) -> str:
     return "\n".join(lines)
 
 
-def left_with_debt(participant, owed: int) -> str:
+def left_with_debt(participant, due: int) -> str:
     return (
-        f"ℹ️ {participant['first_name']} opuścił/a grupę, a zostało {owed} PLN niezapłacone. "
+        f"ℹ️ {participant['first_name']} opuścił/a grupę, a zostało {pln(due)} niezapłacone. "
         f"Zdjęto z listy uczestników (dane zachowane, po powrocie wszystko wraca)."
     )
 
 
-def manual_added(name: str, amount: int, paid_dates: list[str], credit: int, still_owed: int) -> str:
+def manual_added(name: str, amount: int, paid_dates: list[str], credit: int, due: int) -> str:
     text = f"✅ Dodano {pln(amount)} dla {name}."
     if paid_dates:
         text += f"\nRozliczone dni: {', '.join(paid_dates)}."
     if credit:
         text += f"\nNadpłata: {pln(credit)}."
-    text += f"\nZostało do zapłaty: {still_owed} PLN."
+    text += f"\nZostało do zapłaty: {pln(due)}."
     return text
 
 
-def manual_removed(name: str, amount: int, unpaid_dates: list[str], credit: int, still_owed: int) -> str:
+def manual_removed(name: str, amount: int, unpaid_dates: list[str], credit: int, due: int) -> str:
     text = f"↩️ Odjęto {pln(amount)} od {name}."
     if unpaid_dates:
         text += f"\nDni znów niezapłacone: {', '.join(unpaid_dates)}."
     if credit:
         text += f"\nNadpłata: {pln(credit)}."
-    text += f"\nDo zapłaty: {still_owed} PLN."
+    text += f"\nDo zapłaty: {pln(due)}."
     return text
 
 

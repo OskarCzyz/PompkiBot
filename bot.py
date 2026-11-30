@@ -755,9 +755,9 @@ async def deregister_member(bot, user):
         return  # not on the roster, or already handled (e.g. by the kick job)
     db.remove_participant(user.id)
     log.info("Deactivated %s (%s): left the group", p["first_name"], user.id)
-    owed = db.get_balance(user.id)[0]
-    if owed:
-        await dm_admins(bot, messages.left_with_debt(p, owed))
+    due = db.get_amount_due(user.id)
+    if due:
+        await dm_admins(bot, messages.left_with_debt(p, due))
 
 
 async def on_left_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1012,15 +1012,15 @@ async def apply_manual(bot, action: str, participant, grosze: int) -> str:
     user_id, name = participant["user_id"], participant["first_name"]
     if action == "wp":
         adj = payments.add_manual(user_id, grosze)
-        owed = db.get_balance(user_id)[0]
+        due = db.get_amount_due(user_id)
         if participant["active"]:
             await announce_payment(bot, user_id, grosze, adj.paid_dates, adj.credit)
-        return messages.manual_added(name, grosze, adj.paid_dates, adj.credit, owed)
+        return messages.manual_added(name, grosze, adj.paid_dates, adj.credit, due)
     adj = payments.remove_manual(user_id, grosze)
     if adj.error:
         return adj.error
-    owed = db.get_balance(user_id)[0]
-    return messages.manual_removed(name, grosze, adj.unpaid_dates, adj.credit, owed)
+    due = db.get_amount_due(user_id)
+    return messages.manual_removed(name, grosze, adj.unpaid_dates, adj.credit, due)
 
 
 async def cmd_manual_money(update: Update, context: ContextTypes.DEFAULT_TYPE, action: str):
@@ -1393,11 +1393,12 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
         # Group chats: stay silent, so a stray command can't spam the group.
         return
-    owed, paid, unpaid_dates = db.get_balance(update.effective_user.id)
+    due, collected = db.get_money(update.effective_user.id)
+    _, _, unpaid_dates = db.get_balance(update.effective_user.id)
     p = db.get_participant(update.effective_user.id)
     await update.message.reply_text(
         messages.status_reply(
-            owed, paid, unpaid_dates,
+            due, collected, unpaid_dates,
             pay_code=p["pay_code"] if p else None,
             credit=db.get_credit(update.effective_user.id),
             last_sync=db.get_state("last_sync_at"),
@@ -1440,9 +1441,9 @@ async def cmd_personal_summary(update: Update, context: ContextTypes.DEFAULT_TYP
     if not person:
         await update.message.reply_text("Nie znalazłem Twoich danych z wyzwania. 🤷")
         return
-    owed, paid, _ = db.get_balance(user_id)
+    due, collected = db.get_money(user_id)
     await update.message.reply_text(
-        stats.personal_text(challenge, person, owed, paid), parse_mode=ParseMode.HTML
+        stats.personal_text(challenge, person, due, collected), parse_mode=ParseMode.HTML
     )
     png = await asyncio.to_thread(stats.render_personal_chart, person)
     await update.message.reply_photo(png, caption=f"Statystyki wyzwania: {stats.person_label(person)} 💪")
@@ -1502,16 +1503,16 @@ async def dm_admins(bot, text: str, **kwargs):
 async def announce_payment(bot, user_id: int, amount: int, paid_dates: list[str], credit: int):
     """Thanks the person privately. Nothing about payments goes in the group."""
     participant = db.get_participant(user_id)
-    still_owed = db.get_balance(user_id)[0]
+    due = db.get_amount_due(user_id)
     if not participant["active"]:
         # Someone who was removed (e.g. kicked): no thank-you, just tell the admins.
-        text = messages.payment_received(participant, amount, paid_dates, credit, still_owed)
+        text = messages.payment_received(participant, amount, paid_dates, credit, due)
         await dm_admins(bot, text, parse_mode=ParseMode.HTML)
         return
     try:
         await bot.send_message(
             chat_id=user_id,
-            text=messages.payment_thanks(amount, paid_dates, credit, still_owed),
+            text=messages.payment_thanks(amount, paid_dates, credit, due),
         )
     except Exception:
         # They never opened a chat with the bot, so it can't DM them.
